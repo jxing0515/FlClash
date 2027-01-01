@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlClash Host</title></head><body>
+<script>
+async function fetchStatus() {
+  const response = await fetch('/api/status', {cache: 'no-store', headers: {'X-FlClash': 'status'}});
+  if (!response.ok) throw new Error('Host unavailable');
+  return response.text();
+}
+</script>
+<script src="flutter_bootstrap.js" async></script>
+</body></html>

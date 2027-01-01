@@ -1,7 +1,7 @@
 name: Flutter Web probe
 on:
   push:
-    branches: [probe/flutter-web]
+    branches: [probe/flutter-web, probe/web-status]
   workflow_dispatch:
 
 permissions:
@@ -25,13 +25,13 @@ jobs:
         shell: bash
         run: |
           mkdir -p web reports
-          echo '<!doctype html><script src="flutter_bootstrap.js" async></script>' > web/index.html
+          cp tool/web_status.html web/index.html
           for name in main web_probe adapted; do
             target=tool/web_probe.dart
             if [[ $name == main ]]; then target=lib/main.dart; fi
             if [[ $name == adapted ]]; then bash tool/web_overlay.sh; fi
             result=passed
-            flutter build web --release --no-pub --no-wasm-dry-run -t "$target" > "reports/$name.log" 2>&1 || {
+            flutter build web --release --no-web-resources-cdn --no-pub --no-wasm-dry-run -t "$target" > "reports/$name.log" 2>&1 || {
               result=failed
             }
             awk -F: '/^[^ ]+[.]dart:[0-9]+:[0-9]+:$/ {loc=$1; next} /^Error:/ && loc {print loc} {loc=""}' "reports/$name.log" | sort -u > "reports/$name.files"
@@ -46,6 +46,10 @@ jobs:
           done
           test "$result" = passed
           test -s build/web/main.dart.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-status
+          path: build/web/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

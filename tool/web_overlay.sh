@@ -37,7 +37,8 @@ class RuleTable {
 DART
 
 sed -i 's/pushClipRSuperellipse(_outline);/pushClipRSuperellipse(_outline, clipBehavior: ui.Clip.antiAlias);/' plugins/prism_ui/lib/liquid_glass.dart
+sed -i -E "s/HostKind.of\(Platform.operatingSystem\)/HostKind.desktop/; s/=> Platform.is(Windows|MacOS|Android|Linux|IOS);/=> false;/; s/=> Platform.operatingSystem == 'ohos';/=> false;/" lib/common/system.dart
 git diff --name-only -- lib/ > reports/overlay.files
 git -C plugins/prism_ui diff --name-only | sed s@^@plugins/prism_ui/@ >> reports/overlay.files
 cat reports/overlay.files
-test "$(wc -l < reports/overlay.files)" -eq 6
+test "$(wc -l < reports/overlay.files)" -eq 7
