@@ -1,0 +1,52 @@
+name: Flutter Web probe
+on:
+  push:
+    branches: [probe/flutter-web]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+      - run: flutter pub get
+      - name: Compare the original app and the home page without desktop startup
+        shell: bash
+        run: |
+          mkdir -p web reports
+          echo '<!doctype html><script src="flutter_bootstrap.js" async></script>' > web/index.html
+          failed=0
+          for target in lib/main.dart tool/web_probe.dart; do
+            name=$(basename "$target" .dart)
+            result=passed
+            flutter build web --release --no-pub --no-wasm-dry-run -t "$target" > "reports/$name.log" 2>&1 || {
+              failed=1
+              result=failed
+            }
+            sed -nE 's/^([^ ]+\.dart):[0-9]+:[0-9]+: Error:.*/\1/p' "reports/$name.log" | sort -u > "reports/$name.files"
+            {
+              echo "### $target: $result"
+              echo "Unique compiler error locations (files, not a patch count): $(wc -l < reports/$name.files)"
+              echo '```'
+              head -100 "reports/$name.files"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            head -60 "reports/$name.log"
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-compiler-reports
+          path: reports/
