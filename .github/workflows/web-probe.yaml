@@ -31,7 +31,10 @@ jobs:
           test -n "$version"
           flutter build web --release --no-web-resources-cdn --no-pub --no-wasm-dry-run --dart-define="APP_VERSION=$version" -t tool/web_probe.dart
           test -s build/web/main.dart.js
+          mkdir bundle
+          cp -r build/web bundle/
+          cp tool/{headless.sh,web_lan.py,web_rpc.py,web_status.py,web-fnos.md} bundle/
       - uses: actions/upload-artifact@v4
         with:
           name: web-status
-          path: build/web/
+          path: bundle/

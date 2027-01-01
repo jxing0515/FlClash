@@ -22,11 +22,18 @@ METHODS = {
 
 
 def allowed(method, params):
+    if method == "remembered.put":
+        return (params.keys() == {"key", "value"} and params["key"] == "has_module"
+                and params["value"] in ("true", "false"))
+    if method == "records.watch":
+        return params.keys() == {"credit"} and type(params["credit"]) is int and 0 <= params["credit"] <= 4
+    if method in {"modules.list", "probe.watch"}:
+        return not params
     if method == "run.start":
         return not params
     if method == "settings.edit":
         changes = params.get("set")
-        return (isinstance(changes, dict) and bool(changes) and all(
+        return (params.keys() == {"set"} and isinstance(changes, dict) and bool(changes) and all(
             key in {"/currentProfileId", "/patchClashConfig/mode", "/appSettingProps/sidebarExpanded"}
             or key.startswith(("/themeProps/", "/proxiesStyleProps/")) for key in changes
         ))
@@ -74,6 +81,11 @@ def connect(sock):
 
 def redact(message):
     result = message.get("result")
+    rows = result.get("result") if isinstance(result, dict) else None
+    if isinstance(rows, list):
+        for row in rows:
+            if isinstance(row, dict) and "asks_consent" in row:
+                row.update(url=None, user_agent=None, icon=None, arguments={}, resources={}, system=None)
     params = message.get("params", {})
     changes = params.get("data", []) if isinstance(params, dict) else []
     if isinstance(result, dict) and "snapshot" in result:
@@ -125,6 +137,9 @@ class Session:
         params = message.get("params", {})
         if not isinstance(method, str) or not isinstance(params, dict):
             raise ValueError
+        if method == "probe.watch":
+            # An empty target set keeps cached status without scheduling external checks.
+            message["params"] = params = {}
         if not allowed(method, params):
             return False
         with self.lock:

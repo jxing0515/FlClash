@@ -6,11 +6,12 @@ export XDG_DATA_HOME="$PWD/state"
 case "${1:-start}" in
   stop) exec ./FlClashHost --quit ;;
   cli) shift; exec ./bin/flc "$@" ;;
-  start) ;;
+  start) set -- ./FlClashHost ;;
+  startup-info) set -- cat ;;
   *) echo "Usage: $0 [start|stop|cli ...]" >&2; exit 2 ;;
 esac
 
-exec ./FlClashHost <<'JSON'
+exec "$@" <<'JSON'
 {
   "home": {"data":"state/FlClash", "files":"state/FlClash", "cache":"state/cache"},
   "app":"./FlClash", "programs":".",
