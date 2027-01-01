@@ -148,7 +148,7 @@ class Session:
 
 
 def post(handler):
-    if handler.path == "/rpc/open" and handler.headers.get("Content-Length") == "0":
+    if handler.path == "/rpc/open" and handler.headers.get_all("Content-Length", ["0"]) == ["0"]:
         return stream(handler)
     if handler.path != "/rpc/send":
         return handler.send_error(404)

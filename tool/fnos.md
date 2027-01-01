@@ -2,7 +2,8 @@
 
 在 GitHub Actions 的 fnOS x64 preview 里下载 FlClash-fnOS-x64，解压并校验 SHA256SUMS。
 仅供支持统一网关及未签名开发包的测试设备手动安装。需要系统 Python 3.10+、flock 和原生 x86-64 环境。
-从应用中心启动后，以管理员身份打开桌面入口。网关应保留 Host、Origin 和 /app/flclash/ 前缀，并关闭流式响应缓冲。
+从应用中心启动后，以管理员身份打开桌面入口。网关应保留 Origin、X-FlClash-* 请求头及 /app/flclash/ 前缀，并关闭流式响应缓冲。
+网页通过同源请求取得绑定管理员和浏览器来源的令牌，允许网关改写 Host 端口。
 仅接受本应用、root、nginx 或 www-data 进程连接本地套接字；不支持绕过网关裸连。
 
 首次启动生成 Local（DIRECT / REJECT），点击网页启动后仅供 NAS 本机使用，默认端口 7890。

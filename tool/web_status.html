@@ -6,8 +6,10 @@
 const stop = new AbortController();
 let outgoing = Promise.resolve();
 let session;
+let token;
 function request(path, body) {
   const headers = {"X-FlClash": "rpc"};
+  if (token) headers["X-FlClash-Token"] = token;
   if (session) headers["X-Session"] = session;
   return fetch("/rpc/" + path, {method: "POST", headers, body, signal: stop.signal, redirect: "error"});
 }
@@ -25,6 +27,14 @@ function disconnect() {
 let hostReceive;
 async function openHost(receive, closed) {
   hostReceive = receive;
+  if (location.pathname.startsWith("/app/flclash/")) {
+    const auth = await fetch("rpc/token", {
+      headers: {"X-FlClash-Origin": location.origin}, mode: "same-origin",
+      cache: "no-store", signal: stop.signal, redirect: "error"
+    });
+    if (!auth.ok) throw new Error("Gateway authorization failed");
+    token = await auth.text();
+  }
   const response = await request("open");
   session = response.headers.get("X-Session");
   if (!response.ok || !session) throw new Error("Host unavailable");

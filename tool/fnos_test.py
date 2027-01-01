@@ -11,7 +11,7 @@ root = Path.cwd()
 data = Path(tempfile.mkdtemp(prefix="flc-check-"))
 os.environ.update(TRIM_APPDEST=str(root / "app"), TRIM_PKGVAR=str(data),
                   TRIM_TEMP_LOGFILE=str(data / "error"))
-headers = {"X-Trim-Isadmin": "true", "X-Trim-Userid": "1000", "Origin": "https://nas", "X-FlClash": "rpc"}
+admin = {"X-Trim-Isadmin": "true", "X-Trim-Userid": "1000"}
 
 
 def request(path, auth, body=None):
@@ -42,6 +42,17 @@ for _ in range(2):
         assert endpoint.parent.stat().st_uid == os.getuid()
         assert endpoint.parent.stat().st_mode & 0o777 == 0o700
         assert request("", {}).status == 403
+        origin = "https://nas:5667"
+        challenge = {**admin, "X-FlClash-Origin": origin}
+        assert request("rpc/token", {**challenge, "X-Trim-Isadmin": "false"}).status == 403
+        assert request("rpc/token", {**challenge, "Sec-Fetch-Site": "cross-site"}).status == 403
+        auth = request("rpc/token", challenge)
+        assert auth.status == 200 and auth.getheader("Cache-Control") == "no-store"
+        headers = {**admin, "Origin": origin, "X-FlClash": "rpc"}
+        assert request("rpc/open", headers, b"").status == 403
+        headers["X-FlClash-Token"] = auth.read().decode()
+        assert request("rpc/open", {**headers, "X-Trim-Userid": "1001"}, b"").status == 403
+        assert request("rpc/open", dict(headers, Origin="https://nas:9999"), b"").status == 403
         assert request("", dict(headers, **{"X-Trim-Isadmin": "false"})).status == 403
         assert b"flutter_bootstrap.js" in request("", headers).read()
         assert request("rpc/open", dict(headers, Origin="https://other"), b"").status == 403
@@ -65,7 +76,10 @@ for _ in range(2):
             assert status["patchClashConfig"]["allow-lan"] is False
             assert status["patchClashConfig"]["tun"]["enable"] is False
             assert request("rpc/send", h, b'{"jsonrpc":"2.0","method":"host.quit"}').status == 403
-            assert request("rpc/send", {**h,"X-Trim-Userid":"1001"}, b"{}").status == 410
+            other = {**challenge, "X-Trim-Userid": "1001"}
+            other_token = request("rpc/token", other).read().decode()
+            other_headers = {**h, "X-Trim-Userid": "1001", "X-FlClash-Token": other_token}
+            assert request("rpc/send", other_headers, b"{}").status == 410
     finally:
         control("stop")
     control("status", 3)

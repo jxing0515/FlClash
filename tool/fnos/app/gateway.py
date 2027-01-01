@@ -1,9 +1,11 @@
 import fcntl
+import hmac
 import http.server
 import json
 import os
 from pathlib import Path
 import pwd
+import secrets
 import signal
 import socket
 import socketserver
@@ -59,11 +61,35 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def list_directory(self, path):
         self.send_error(404)
 
+    def token(self, origin):
+        return hmac.digest(self.server.secret, f"{self.user}:{origin}".encode(), "sha256").hex()
+
+    def do_GET(self):
+        if self.path != "/rpc/token":
+            return super().do_GET()
+        # fnOS rewrites Host without the port. Bind to the browser origin instead.
+        origin = self.headers.get("X-FlClash-Origin", "")
+        if (not origin.startswith(("https://", "http://"))
+                or self.headers.get("Origin", origin) != origin
+                or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
+            return self.send_error(403, "Invalid token origin")
+        body = self.token(origin).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
-        host = self.headers.get("Host")
-        if (not host or self.headers.get("Origin") not in ("https://" + host, "http://" + host)
-                or self.headers.get("X-FlClash") != "rpc" or self.headers.get("Transfer-Encoding")):
-            return self.send_error(403)
+        origin = self.headers.get("Origin", "")
+        token = self.headers.get("X-FlClash-Token", "").encode()
+        if (not origin or self.headers.get_all("Origin") != [origin]
+                or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+                or not hmac.compare_digest(token, self.token(origin).encode())):
+            return self.send_error(403, "Invalid RPC origin or token")
+        if self.headers.get("X-FlClash") != "rpc" or self.headers.get("Transfer-Encoding"):
+            return self.send_error(403, "Invalid RPC headers")
         web_rpc.post(self)
 
 
@@ -107,6 +133,7 @@ def serve():
     given["device"]["developer_build"] = False
     with Gateway(str(endpoint), Handler) as server:
         server.sessions = {}
+        server.secret = secrets.token_bytes(32)
         server.timeout = 0.5
         host = subprocess.Popen(["./FlClashHost"], stdin=subprocess.PIPE)
         try:
