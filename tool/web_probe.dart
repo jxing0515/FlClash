@@ -1,133 +1,102 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/core/api/frame_channel.dart';
+import 'package:fl_clash/host/app_host.dart';
 import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/manager/core_manager.dart';
 import 'package:fl_clash/manager/theme_manager.dart';
-import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/pages/home.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/ui/ui.dart';
+import 'package:fl_clash/views/navigation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
-@JS('fetchStatus')
-external JSPromise<JSString> fetchStatus();
+@JS('openHost')
+external JSPromise<JSBoolean> openHost(JSFunction receive, JSFunction closed);
+@JS('sendHost')
+external void sendHost(JSString frame);
+@JS('disconnect')
+external void disconnect();
 
-void main() {
+final class BrowserChannel implements FrameChannel {
+  final _frames = StreamController<Uint8List>();
+
+  Future<void> connect() async {
+    await openHost(
+      ((JSString data) => _frames.add(utf8.encode(data.toDart))).toJS,
+      (() { unawaited(_frames.close()); }).toJS,
+    ).toDart;
+  }
+
+  @override
+  Stream<Uint8List> get frames => _frames.stream;
+
+  @override
+  void send(List<int> frame) => sendHost(utf8.decode(frame).toJS);
+
+  @override
+  Future<void> close() async => disconnect();
+}
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   const locale = Locale('zh', 'CN');
   loadAppLocalizations(locale);
-  final container = ProviderContainer(
-    overrides: [
-      navigationItemsStateProvider.overrideWithValue(
-        NavigationItemsState(
-          value: [
-            NavigationItem(
-              glyph: AppGlyphs.dashboard,
-              label: PageLabel.dashboard,
-              builder: (_) => const HostView(profile: false),
-            ),
-            NavigationItem(
-              glyph: AppGlyphs.profiles,
-              label: PageLabel.profiles,
-              builder: (_) => const HostView(profile: true),
-            ),
-          ],
-        ),
-      ),
-    ],
-  );
+  navigationPort = navigation;
+  const version = String.fromEnvironment('APP_VERSION');
+  globalState
+    ..appEnv = 'stable'
+    ..packageInfo = PackageInfo(
+      appName: 'FlClash', packageName: 'FlClash', version: version, buildNumber: '',
+    );
+  final channel = BrowserChannel();
+  try {
+    await channel.connect();
+    host = AppHost(channel, version: version);
+    await host.open().timeout(const Duration(seconds: 15));
+  } catch (error) {
+    disconnect();
+    rethrow;
+  }
+  final container = ProviderContainer();
   globalState.container = container;
+  container.read(runClockProvider.notifier).follow();
+  container.read(initProvider.notifier).value = true;
+  container.listen(needUpdateGroupsProvider, (before, after) {
+    if (before != after) {
+      container.read(proxiesActionProvider.notifier).updateGroupsDebounce();
+    }
+  });
   runApp(
     UncontrolledProviderScope(
       container: container,
-      child: PrismApp(
-        navigatorKey: globalState.navigatorKey,
-        debugShowCheckedModeBanner: false,
-        locale: locale,
-        localizationsDelegates: const [
-          appLocalizationsDelegate,
-          AppUiLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-        ],
-        supportedLocales: AppLocalizations.supportedLocales,
-        builder: (_, child) => ThemeManager(child: child!),
-        home: const HomePage(),
+      child: Consumer(
+        builder: (_, ref, child) => PrismApp(
+          navigatorKey: globalState.navigatorKey,
+          debugShowCheckedModeBanner: false,
+          locale: locale,
+          localizationsDelegates: const [
+            appLocalizationsDelegate,
+            AppUiLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          themeMode: ref.watch(themeSettingProvider).themeMode,
+          theme: watchAppTheme(ref, Brightness.light),
+          darkTheme: watchAppTheme(ref, Brightness.dark),
+          builder: (_, view) => ThemeManager(child: CoreManager(child: view!)),
+          home: child!,
+        ),
+        child: const HomePage(),
       ),
     ),
-  );
-}
-
-class HostView extends StatefulWidget {
-  const HostView({super.key, required this.profile});
-
-  final bool profile;
-
-  @override
-  State<HostView> createState() => _HostViewState();
-}
-
-class _HostViewState extends State<HostView> {
-  Future<Map<String, dynamic>> _read() async {
-    final response = await fetchStatus().toDart.timeout(const Duration(seconds: 8));
-    final status = jsonDecode(response.toDart) as Map<String, dynamic>;
-    if (status['ready'] is! bool || status['running'] is! bool) {
-      throw const FormatException('Invalid host status');
-    }
-    return status;
-  }
-
-  late Future<Map<String, dynamic>> status = _read();
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder(
-    future: status,
-    builder: (context, snapshot) {
-      final info = snapshot.data;
-      final rows = widget.profile
-          ? {
-              '当前配置': info?['profile']?['name'] ?? '未选择',
-              '策略组': info?['node']?['group'] ?? '—',
-              '当前节点': info?['node']?['name'] ?? '—',
-            }
-          : {
-              '代理状态': info?['ready'] == true
-                  ? '已就绪'
-                  : info?['running'] == true ? '未就绪' : '已停止',
-              '运行模式': info?['mode'],
-              '系统代理': info?['system_proxy'],
-              'TUN': info?['tun'],
-            };
-      return ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          ListItem(
-            title: Text(
-              widget.profile ? '配置详情' : 'FlClash Host',
-              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
-            ),
-            subtitle: Text('Linux  ·  ${info?['version'] ?? '只读连接'}'),
-          ),
-          if (snapshot.hasError)
-            const ListItem(title: Text('无法读取宿主状态'))
-          else if (info == null)
-            const ListItem(title: Text('正在连接…'))
-          else
-            for (final row in rows.entries)
-              ListItem(title: Text(row.key), trailing: Text(row.value.toString())),
-          ListItem(
-            title: const Text('刷新状态'),
-            onTap: snapshot.connectionState == ConnectionState.waiting
-                ? null
-                : () => setState(() => status = _read()),
-          ),
-        ],
-      );
-    },
   );
 }

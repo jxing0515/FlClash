@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 
+import web_rpc
 import web_status
 
 
@@ -24,6 +25,34 @@ class PrivateHandler(web_status.Handler):
         request.settimeout(8)
         with server.context.wrap_socket(request, server_side=True) as secure:
             super().__init__(secure, client_address, server)
+
+    def do_POST(self):
+        authority = "%s:%d" % web_status.ADDRESS
+        if (self.headers.get("Host") != authority or self.headers.get("Origin") != "https://" + authority
+                or self.headers.get("X-FlClash") != "rpc" or self.headers.get("Transfer-Encoding")):
+            return self.send_error(403)
+        if self.path == "/rpc/open" and self.headers.get("Content-Length") == "0":
+            return web_rpc.stream(self)
+        if self.path != "/rpc/send":
+            return self.send_error(404)
+        session = self.server.sessions.get(self.headers.get("X-Session"))
+        if session is None:
+            return self.send_error(410)
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 1024 * 1024:
+                return self.send_error(413)
+            body = self.rfile.read(size)
+            if len(body) != size:
+                return self.send_error(400)
+            if not session.write(body):
+                return self.send_error(403)
+        except (ValueError, RecursionError):
+            return self.send_error(400)
+        except OSError:
+            return self.send_error(503)
+        self.send_response(204)
+        self.end_headers()
 
     def parse_request(self):
         if not super().parse_request():
@@ -63,6 +92,7 @@ def run():
     password = secrets.token_urlsafe(32)
     with PrivateServer(web_status.ADDRESS, PrivateHandler) as server:
         server.peer = peer
+        server.sessions = {}
         server.context = context
         server.authorization = b"Basic " + base64.b64encode(f"probe:{password}".encode())
         threading.Thread(target=server.serve_forever, daemon=True).start()

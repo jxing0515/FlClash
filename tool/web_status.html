@@ -1,13 +1,55 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FlClash Host</title></head><body>
+<title>FlClash</title></head><body>
 <script>
-async function fetchStatus() {
-  const response = await fetch('/api/status', {cache: 'no-store', headers: {'X-FlClash': 'status'}});
-  if (!response.ok) throw new Error('Host unavailable');
-  return response.text();
+const stop = new AbortController();
+let outgoing = Promise.resolve();
+let session;
+function request(path, body) {
+  const headers = {"X-FlClash": "rpc"};
+  if (session) headers["X-Session"] = session;
+  return fetch("/rpc/" + path, {method: "POST", headers, body, signal: stop.signal, redirect: "error"});
+}
+function disconnect() {
+  stop.abort();
+  const retry = document.createElement("button");
+  retry.textContent = "与飞牛的连接已断开，点击重新连接";
+  retry.onclick = () => location.reload();
+  retry.style = "position:fixed;z-index:2147483647;top:1em;left:1em;padding:1em";
+  if (!document.querySelector("#reconnect")) {
+    retry.id = "reconnect";
+    document.body.append(retry);
+  }
+}
+let hostReceive;
+async function openHost(receive, closed) {
+  hostReceive = receive;
+  const response = await request("open");
+  session = response.headers.get("X-Session");
+  if (!response.ok || !session) throw new Error("Host unavailable");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  (async () => {
+    let pending = "";
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      const lines = (pending + value).split("\n");
+      pending = lines.pop();
+      for (const line of lines) if (line) receive(line);
+    }
+  })().catch(() => {}).finally(() => { closed(); disconnect(); });
+  return true;
+}
+function sendHost(frame) {
+  outgoing = outgoing.then(async () => {
+    const response = await request("send", frame);
+    if (response.status === 403) {
+      const {id, method} = JSON.parse(frame);
+      console.warn("Unavailable on this host:", method);
+      if (id != null) hostReceive(JSON.stringify({jsonrpc:"2.0",id,error:{code:-32601,message:"此操作未对网页开放"}}));
+    } else if (!response.ok) disconnect();
+  }).catch(disconnect);
 }
 </script>
-<script src="flutter_bootstrap.js" async></script>
-</body></html>
+<script src="flutter_bootstrap.js" async></script></body></html>

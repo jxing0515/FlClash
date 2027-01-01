@@ -20,38 +20,18 @@ jobs:
         with:
           flutter-version: '3.50.3'
           channel: stable
+      - run: python3 tool/web_rpc_test.py
       - run: flutter pub get
-      - name: Compare the original app and the home page without desktop startup
-        shell: bash
+      - name: Build the original pages for the NAS host
         run: |
           mkdir -p web reports
           cp tool/web_status.html web/index.html
-          for name in main web_probe adapted; do
-            target=tool/web_probe.dart
-            if [[ $name == main ]]; then target=lib/main.dart; fi
-            if [[ $name == adapted ]]; then bash tool/web_overlay.sh; fi
-            result=passed
-            flutter build web --release --no-web-resources-cdn --no-pub --no-wasm-dry-run -t "$target" > "reports/$name.log" 2>&1 || {
-              result=failed
-            }
-            awk -F: '/^[^ ]+[.]dart:[0-9]+:[0-9]+:$/ {loc=$1; next} /^Error:/ && loc {print loc} {loc=""}' "reports/$name.log" | sort -u > "reports/$name.files"
-            {
-              echo "### $name ($target): $result"
-              echo "Unique compiler error locations (files, not a patch count): $(wc -l < reports/$name.files)"
-              echo '```'
-              head -100 "reports/$name.files"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            head -60 "reports/$name.log"
-          done
-          test "$result" = passed
+          bash tool/web_overlay.sh
+          version=$(awk -F '[ +]' '/^version:/ {print $2}' pubspec.yaml)
+          test -n "$version"
+          flutter build web --release --no-web-resources-cdn --no-pub --no-wasm-dry-run --dart-define="APP_VERSION=$version" -t tool/web_probe.dart
           test -s build/web/main.dart.js
       - uses: actions/upload-artifact@v4
         with:
           name: web-status
           path: build/web/
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: web-compiler-reports
-          path: reports/
