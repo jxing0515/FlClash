@@ -1,0 +1,55 @@
+name: Headless Linux host
+on:
+  push:
+    branches: [probe/headless-host]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Build and test host IPC without a desktop
+        working-directory: services/host
+        env:
+          CARGO_PROFILE_TEST_DEBUG: '0'
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+          test_name=apps_share_one_resident_which_stays_until_it_is_to_quit
+          cargo test --locked --test resident "$test_name" -- --exact | tee "$RUNNER_TEMP/resident.log"
+          grep -F "test $test_name ... ok" "$RUNNER_TEMP/resident.log"
+        shell: bash
+      - name: Start and stop the standalone host
+        timeout-minutes: 2
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+          mkdir bundle
+          install services/host/target/debug/FlClashHost tool/headless.sh bundle/
+          cd bundle
+          ldd ./FlClashHost
+          ./headless.sh start &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if test -s state/FlClash/host.json; then break; fi
+            sleep 0.1
+          done
+          test -s state/FlClash/host.json
+          ./headless.sh stop
+          wait "$pid"
+          trap - EXIT
+          test ! -e state/FlClash/host.json
+          tar czf ../host-linux-x64.tar.gz FlClashHost headless.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-linux-x64
+          path: host-linux-x64.tar.gz
+          if-no-files-found: error
