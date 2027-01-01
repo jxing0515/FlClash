@@ -1,0 +1,67 @@
+import http.client
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+
+
+root = Path.cwd()
+data = Path(tempfile.mkdtemp(prefix="flc-check-"))
+os.environ.update(TRIM_APPDEST=str(root / "app"), TRIM_PKGVAR=str(data),
+                  TRIM_TEMP_LOGFILE=str(data / "error"))
+headers = {"X-Trim-Isadmin": "true", "X-Trim-Userid": "1000", "Origin": "https://nas", "X-FlClash": "rpc"}
+
+
+def request(path, auth, body=None):
+    conn = http.client.HTTPConnection("nas", timeout=8)
+    conn.sock = socket.socket(socket.AF_UNIX)
+    conn.sock.settimeout(8)
+    conn.sock.connect(str(root / "app/app.sock"))
+    conn.request("GET" if body is None else "POST", "/app/flclash/" + path, body, auth)
+    return conn.getresponse()
+
+
+def control(action, code=0):
+    result = subprocess.run(["cmd/main", action], timeout=40)
+    if result.returncode != code:
+        print((data / "gateway.log").read_text()[-800:])
+        raise RuntimeError(action)
+
+
+control("status", 3)
+for _ in range(2):
+    control("start")
+    try:
+        control("status")
+        assert request("", {}).status == 403
+        assert request("", dict(headers, **{"X-Trim-Isadmin": "false"})).status == 403
+        assert b"flutter_bootstrap.js" in request("", headers).read()
+        assert request("rpc/open", dict(headers, Origin="https://other"), b"").status == 403
+        with request("rpc/open", headers, b"") as stream:
+            assert stream.status == 200
+            h = {**headers, "X-Session": stream.getheader("X-Session")}
+            def rpc(i, method, params):
+                body = json.dumps(dict(jsonrpc="2.0", id=i, method=method, params=params))
+                assert request("rpc/send", h, body).status == 204
+                while True:
+                    line = stream.readline()
+                    assert line
+                    if line.strip():
+                        response = json.loads(line)
+                        if response.get("id") == i:
+                            return response["result"]
+            rpc(1, "host.hello", {"protocol":{"min":1,"max":1},"client":{"name":"flc","version":""}})
+            status = rpc(2, "state.watch", {"credit": 1})["snapshot"]["topics"]
+            assert status["currentProfileId"] and len(status["profiles"]) == 1
+            assert status["networkProps"]["systemProxy"] is False
+            assert status["patchClashConfig"]["allow-lan"] is False
+            assert status["patchClashConfig"]["tun"]["enable"] is False
+            assert request("rpc/send", h, b'{"jsonrpc":"2.0","method":"host.quit"}').status == 403
+            assert request("rpc/send", {**h,"X-Trim-Userid":"1001"}, b"{}").status == 410
+    finally:
+        control("stop")
+    control("status", 3)
+    assert not (data / "state/FlClash/host.json").exists()
+print("lifecycle, persisted profile, admin checks and host RPC passed")

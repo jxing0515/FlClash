@@ -1,0 +1,12 @@
+appname=flclash
+version=0.9.7-1
+display_name=FlClash
+desc=原生 FlClash 测试版，仅管理员访问，代理仅监听本机。
+platform=x86
+source=thirdparty
+maintainer=FlClash fnOS
+desktop_uidir=ui
+desktop_applaunchname=flclash.main
+ctl_stop=true
+checkport=false
+disable_authorization_path=true

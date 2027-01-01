@@ -1,0 +1,31 @@
+#!/bin/bash
+set -eu
+umask 077
+cd "$TRIM_APPDEST"
+pidfile="$TRIM_PKGVAR/gateway.pid"
+running() {
+    [[ -s "$pidfile" ]] && ! flock -n "$pidfile" true && [[ -S app.sock && -w app.sock ]] && [[ $(stat -c %a app.sock) == 666 ]]
+}
+case "$1" in
+  status) running || exit 3 ;;
+  start)
+    running && exit 0
+    nohup python3 -B "$PWD/gateway.py" >>"$TRIM_PKGVAR/gateway.log" 2>&1 </dev/null &
+    child=$!
+    for i in {1..300}; do
+        kill -0 "$child" 2>/dev/null || break
+        running && exit 0
+        sleep .1
+    done
+    kill -TERM "$child" 2>/dev/null || true
+    echo "FlClash failed to start; check gateway.log" > "$TRIM_TEMP_LOGFILE"
+    exit 1 ;;
+  stop)
+    [[ -s "$pidfile" ]] || exit 0
+    flock -n "$pidfile" true && exit 0
+    pid=$(<"$pidfile")
+    [[ $pid =~ ^[0-9]+$ ]] && grep -Fxzq "$PWD/gateway.py" "/proc/$pid/cmdline" || exit 1
+    kill -TERM "$pid"
+    flock -w 25 "$pidfile" true ;;
+  *) exit 1 ;;
+esac

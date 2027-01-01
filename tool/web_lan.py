@@ -34,28 +34,7 @@ class PrivateHandler(web_status.Handler):
         if (self.headers.get("Host") != authority or self.headers.get("Origin") != "https://" + authority
                 or self.headers.get("X-FlClash") != "rpc" or self.headers.get("Transfer-Encoding")):
             return self.send_error(403)
-        if self.path == "/rpc/open" and self.headers.get("Content-Length") == "0":
-            return web_rpc.stream(self)
-        if self.path != "/rpc/send":
-            return self.send_error(404)
-        session = self.server.sessions.get(self.headers.get("X-Session"))
-        if session is None:
-            return self.send_error(410)
-        try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 1024 * 1024:
-                return self.send_error(413)
-            body = self.rfile.read(size)
-            if len(body) != size:
-                return self.send_error(400)
-            if not session.write(body):
-                return self.send_error(403)
-        except (ValueError, RecursionError):
-            return self.send_error(400)
-        except OSError:
-            return self.send_error(503)
-        self.send_response(204)
-        self.end_headers()
+        return web_rpc.post(self)
 
     def parse_request(self):
         if not super().parse_request():

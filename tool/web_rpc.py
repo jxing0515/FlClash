@@ -62,8 +62,8 @@ def receive(sock):
     return exact(length)
 
 
-def connect(sock):
-    door = json.loads((ROOT / "state/FlClash/host.json").read_bytes())
+def connect(sock, state=ROOT / "state"):
+    door = json.loads((state / "FlClash/host.json").read_bytes())
     if not re.fullmatch("[a-f0-9]{32}", door["token"]):
         raise ValueError("Invalid host token")
     sock.settimeout(5)
@@ -147,19 +147,46 @@ class Session:
         return True
 
 
+def post(handler):
+    if handler.path == "/rpc/open" and handler.headers.get("Content-Length") == "0":
+        return stream(handler)
+    if handler.path != "/rpc/send":
+        return handler.send_error(404)
+    session = handler.server.sessions.get((getattr(handler, "user", None), handler.headers.get("X-Session")))
+    if session is None:
+        return handler.send_error(410)
+    try:
+        size = int(handler.headers.get("Content-Length", "0"))
+        if not 0 < size <= 1024 * 1024:
+            return handler.send_error(413)
+        body = handler.rfile.read(size)
+        if len(body) != size:
+            return handler.send_error(400)
+        if not session.write(body):
+            return handler.send_error(403)
+    except (ValueError, RecursionError):
+        return handler.send_error(400)
+    except OSError:
+        return handler.send_error(503)
+    handler.send_response(204)
+    handler.end_headers()
+
+
 def stream(handler):
     with socket.socket(socket.AF_UNIX) as sock:
         try:
-            connect(sock)
+            connect(sock, getattr(handler.server, "state", ROOT / "state"))
         except (OSError, ValueError, EOFError, KeyError):
             return handler.send_error(503)
         key = secrets.token_urlsafe(32)
         session = Session(sock)
-        handler.server.sessions[key] = session
+        owner = (getattr(handler, "user", None), key)
+        handler.server.sessions[owner] = session
         try:
             handler.send_response(200)
             handler.send_header("Content-Type", "application/x-ndjson")
             handler.send_header("Cache-Control", "no-store")
+            handler.send_header("X-Accel-Buffering", "no")
             handler.send_header("X-Session", key)
             handler.end_headers()
             while True:
@@ -168,4 +195,4 @@ def stream(handler):
         except (OSError, ValueError, EOFError):
             pass
         finally:
-            handler.server.sessions.pop(key, None)
+            handler.server.sessions.pop(owner, None)

@@ -1,0 +1,69 @@
+name: fnOS x64 preview
+on:
+  push:
+    branches: [probe/fnos]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify pinned native and Flutter builds and official fnpack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18404610438/zip" > host.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18411826143/zip" > web.zip
+          curl -fsSL --retry 3 https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64 -o fnpack
+          sha256sum -c <<'SUMS'
+          5ebc26349d82808e124f521245bf2103f2b2d78ca623031ad27f0bb0ed843c47  host.zip
+          add3067665c7b6143ec3d176dbb06aac1b2ce6bd8f63ed7aba776ed7748a68dd  web.zip
+          f1c8579c161b4dea79cbe193343a32a52b238a77312c73ade7672880408a0269  fnpack
+          SUMS
+          chmod +x fnpack
+      - name: Stage the original UI under the fnOS gateway prefix
+        run: |
+          cp -r tool/fnos package
+          mkdir -p package/wizard package/app/ui/images
+          unzip -q host.zip
+          tar -xzf host-linux-x64.tar.gz -C package/app FlClashHost FlClashCore bin/flc
+          unzip -q web.zip "web/*" -d package/app
+          install tool/headless.sh package/app/
+          cp LICENSE tool/web_{rpc,status}.py package/app/
+          chmod +x package/cmd/main
+          sed -e 's@<head>@<head><base href="/app/flclash/">@' -e 's@fetch("/rpc/@fetch("rpc/@' tool/web_status.html > package/app/web/index.html
+          grep -F 'fetch("rpc/"' package/app/web/index.html
+          test -s package/app/web/main.dart.js
+          if ! command -v convert; then sudo apt-get update && sudo apt-get install -y imagemagick; fi
+          for size in 64 256; do
+            convert assets/images/icon.png -resize "${size}x${size}!" "package/app/ui/images/icon_$size.png"
+          done
+          cp package/app/ui/images/icon_64.png package/ICON.PNG
+          cp package/app/ui/images/icon_256.png package/ICON_256.PNG
+      - name: Test clean start, authorization and restart
+        run: |
+          python3 -B tool/web_rpc_test.py
+          cd package
+          python3 -B ../tool/fnos_test.py
+      - name: Build unsigned development package
+        run: |
+          cd package
+          ../fnpack build --nosign
+          mv ./*.fpk ../FlClash-0.9.7-1-x64.fpk
+          cd ..
+          sha256sum FlClash-*.fpk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlClash-fnOS-x64
+          path: |
+            FlClash-*.fpk
+            SHA256SUMS
+          if-no-files-found: error

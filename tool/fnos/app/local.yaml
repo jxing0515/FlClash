@@ -1,0 +1,6 @@
+allow-lan: false
+mode: rule
+proxy-groups:
+  - {name: Local, type: select, proxies: [DIRECT, REJECT]}
+rules:
+  - MATCH,Local
