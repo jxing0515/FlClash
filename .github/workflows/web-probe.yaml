@@ -26,17 +26,17 @@ jobs:
         run: |
           mkdir -p web reports
           echo '<!doctype html><script src="flutter_bootstrap.js" async></script>' > web/index.html
-          failed=0
-          for target in lib/main.dart tool/web_probe.dart; do
-            name=$(basename "$target" .dart)
+          for name in main web_probe adapted; do
+            target=tool/web_probe.dart
+            if [[ $name == main ]]; then target=lib/main.dart; fi
+            if [[ $name == adapted ]]; then bash tool/web_overlay.sh; fi
             result=passed
             flutter build web --release --no-pub --no-wasm-dry-run -t "$target" > "reports/$name.log" 2>&1 || {
-              failed=1
               result=failed
             }
-            sed -nE 's/^([^ ]+\.dart):[0-9]+:[0-9]+: Error:.*/\1/p' "reports/$name.log" | sort -u > "reports/$name.files"
+            awk -F: '/^[^ ]+[.]dart:[0-9]+:[0-9]+:$/ {loc=$1; next} /^Error:/ && loc {print loc} {loc=""}' "reports/$name.log" | sort -u > "reports/$name.files"
             {
-              echo "### $target: $result"
+              echo "### $name ($target): $result"
               echo "Unique compiler error locations (files, not a patch count): $(wc -l < reports/$name.files)"
               echo '```'
               head -100 "reports/$name.files"
@@ -44,7 +44,8 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             head -60 "reports/$name.log"
           done
-          exit "$failed"
+          test "$result" = passed
+          test -s build/web/main.dart.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:
