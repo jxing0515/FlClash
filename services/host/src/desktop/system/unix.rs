@@ -32,6 +32,13 @@ pub(super) fn installed_helper(packaged: &Path) -> PathBuf {
 pub(super) fn address(id: &str) -> String {
     let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
     let folder = env!("HELPER_CORE_DIRECTORY");
+    #[cfg(all(target_os = "linux", feature = "fnos"))]
+    if let Some(data) = std::env::var("TRIM_PKGVAR")
+        .ok()
+        .filter(|path| Path::new(path).is_absolute())
+    {
+        return format!("{data}/{folder}/{id}.sock");
+    }
     format!("{}/{folder}/{id}.sock", base(&runtime))
 }
 

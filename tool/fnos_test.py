@@ -35,6 +35,12 @@ for _ in range(2):
     control("start")
     try:
         control("status")
+        door = json.loads((data / "state/FlClash/host.json").read_bytes())
+        endpoint = Path(door["address"])
+        assert endpoint.parent == data / "FlClash", endpoint.parent
+        assert endpoint.is_socket() and endpoint.stat().st_mode & 0o777 == 0o600
+        assert endpoint.parent.stat().st_uid == os.getuid()
+        assert endpoint.parent.stat().st_mode & 0o777 == 0o700
         assert request("", {}).status == 403
         assert request("", dict(headers, **{"X-Trim-Isadmin": "false"})).status == 403
         assert b"flutter_bootstrap.js" in request("", headers).read()

@@ -11,10 +11,11 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
+          submodules: true
           persist-credentials: false
       - name: Verify pinned native and Flutter builds and official fnpack
         env:
@@ -29,12 +30,18 @@ jobs:
           f1c8579c161b4dea79cbe193343a32a52b238a77312c73ade7672880408a0269  fnpack
           SUMS
           chmod +x fnpack
+      - name: Build the fnOS host with package-local sockets
+        working-directory: services/host
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: cargo build --locked --features fnos --bin FlClashHost
       - name: Stage the original UI under the fnOS gateway prefix
         run: |
           cp -r tool/fnos package
           mkdir -p package/wizard package/app/ui/images
           unzip -q host.zip
-          tar -xzf host-linux-x64.tar.gz -C package/app FlClashHost FlClashCore bin/flc
+          tar -xzf host-linux-x64.tar.gz -C package/app FlClashCore bin/flc
+          install services/host/target/debug/FlClashHost package/app/
           unzip -q web.zip "web/*" -d package/app
           install tool/headless.sh package/app/
           cp LICENSE tool/web_{rpc,status}.py package/app/
@@ -65,7 +72,7 @@ jobs:
         run: |
           cd package
           ../fnpack build --nosign
-          mv ./*.fpk ../FlClash-0.9.7-1-x64.fpk
+          mv ./*.fpk ../FlClash-0.9.7-2-x64.fpk
           cd ..
           sha256sum FlClash-*.fpk > SHA256SUMS
       - uses: actions/upload-artifact@v4

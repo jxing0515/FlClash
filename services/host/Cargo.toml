@@ -18,6 +18,7 @@ panic = "abort"
 [features]
 # For the Dart tests, see `plugins/bridge/rust/src/blocking.rs`.
 blocking = []
+fnos = []
 
 [dependencies]
 base64 = "0.22"
