@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - '**'
+      - '!probe/**'
     tags:
       - 'v*'
   workflow_dispatch:

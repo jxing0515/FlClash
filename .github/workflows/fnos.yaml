@@ -39,6 +39,14 @@ jobs:
           install tool/headless.sh package/app/
           cp LICENSE tool/web_{rpc,status}.py package/app/
           chmod +x package/cmd/main
+          for hook in {install,upgrade,uninstall,config}_{init,callback}; do
+            file="package/cmd/$hook"
+            if [[ ! -e "$file" ]]; then
+              printf '%s\n' '#!/bin/sh' 'exit 0' > "$file"
+            fi
+            chmod +x "$file"
+            test -x "$file"
+          done
           sed -e 's@<head>@<head><base href="/app/flclash/">@' -e 's@fetch("/rpc/@fetch("rpc/@' tool/web_status.html > package/app/web/index.html
           grep -F 'fetch("rpc/"' package/app/web/index.html
           test -s package/app/web/main.dart.js
