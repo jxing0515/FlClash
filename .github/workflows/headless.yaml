@@ -26,11 +26,20 @@ jobs:
           cargo test --locked --test resident "$test_name" -- --exact | tee "$RUNNER_TEMP/resident.log"
           grep -F "test $test_name ... ok" "$RUNNER_TEMP/resident.log"
         shell: bash
+      - name: Build matching Concord and flc binaries
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_TARGET_DIR: ${{ github.workspace }}/services/host/target
+        run: |
+          (cd services/cli && cargo build --locked --bin flc)
+          (cd concord && cargo build --locked --bin concord --config 'profile.dev.package."*".opt-level=0')
       - name: Start and stop the standalone host
         timeout-minutes: 2
         run: |
           unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
-          mkdir bundle
+          mkdir -p bundle/bin
+          install services/host/target/debug/concord bundle/FlClashCore
+          install services/host/target/debug/flc bundle/bin/
           install services/host/target/debug/FlClashHost tool/headless.sh bundle/
           cd bundle
           ldd ./FlClashHost
@@ -43,11 +52,12 @@ jobs:
             sleep 0.1
           done
           test -s state/FlClash/host.json
+          ./headless.sh cli status --json
           ./headless.sh stop
           wait "$pid"
           trap - EXIT
           test ! -e state/FlClash/host.json
-          tar czf ../host-linux-x64.tar.gz FlClashHost headless.sh
+          tar czf ../host-linux-x64.tar.gz FlClashHost FlClashCore bin/flc headless.sh
       - uses: actions/upload-artifact@v4
         with:
           name: host-linux-x64
