@@ -3,6 +3,7 @@ on:
   push:
     branches: [probe/flutter-web, probe/web-status]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

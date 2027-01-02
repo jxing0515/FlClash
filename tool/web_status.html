@@ -13,6 +13,11 @@ function request(path, body) {
   if (session) headers["X-Session"] = session;
   return fetch("/rpc/" + path, {method: "POST", headers, body, signal: stop.signal, redirect: "error"});
 }
+async function stageProfile(bytes) {
+  const response = await request("upload", bytes);
+  if (!response.ok) throw new Error("Profile upload failed: " + response.status);
+  return response.text();
+}
 function disconnect() {
   stop.abort();
   const retry = document.createElement("button");

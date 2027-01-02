@@ -84,15 +84,37 @@ for cycle in range(2):
                             return response["result"]
             rpc(1, "host.hello", {"protocol":{"min":1,"max":1},"client":{"name":"flc","version":""}})
             status = rpc(2, "state.watch", {"credit": 1})["snapshot"]["topics"]
-            assert status["currentProfileId"] and len(status["profiles"]) == 1
+            assert status["currentProfileId"] and len(status["profiles"]) == cycle + 1
             assert status["networkProps"]["systemProxy"] is False
             assert status["patchClashConfig"]["allow-lan"] is False
             assert status["patchClashConfig"]["tun"]["enable"] is False
             assert status["patchClashConfig"]["mixed-port"] == 17890
             if cycle == 0:
+                row = {
+                    "id": 123456789, "type": "custom", "label": "Draft", "url": "",
+                    "current_group_name": None, "age_secret_key": None, "last_update_date": 1798854602,
+                    "auto_update_duration_millis": 86400000, "subscription_info": None,
+                    "auto_update": False, "trust_inbounds": False, "selected_map": {}, "unfold_set": [],
+                    "script_id": None, "exit_targets": {}, "order": None, "overrides": None,
+                }
+                rpc(8, "profiles.create", {"row": row})
+                rpc(11, "profiles.delete", {"id": row["id"]})
+                upload = request("rpc/upload", h, (root / "app/local.yaml").read_bytes())
+                assert upload.status == 200, upload.status
+                name = upload.read().decode()
+                assert name.startswith("temp/browser-")
+                row.update(type="file", id=123456790, label="Uploaded", auto_update=True)
+                def create(file):
+                    return json.dumps(dict(jsonrpc="2.0", id=12, method="profiles.create",
+                                           params={"row": row, "file": file}))
+                assert request("rpc/send", h, create("temp/settings")).status == 403
+                assert request("rpc/send", h, create(name)).status == 403
+                rpc(9, "resources.make_config", {"file": name, "key": ""})
+                rpc(10, "profiles.create", {"row": row, "file": name})
                 rpc(3, "settings.edit", {"set": {"/appSettingProps/statusCardStyle": "classic"}})
                 rpc(4, "settings.flush", {})
             else:
+                assert any(row["label"] == "Uploaded" for row in status["profiles"])
                 assert status["appSettingProps"]["statusCardStyle"] == "classic"
             rpc(5, "run.restart", {})
             rpc(6, "run.start", {})

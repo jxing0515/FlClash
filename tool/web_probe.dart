@@ -82,7 +82,9 @@ Future<void> main() async {
         builder: (_, ref, child) => PrismApp(
           navigatorKey: globalState.navigatorKey,
           debugShowCheckedModeBanner: false,
-          locale: locale,
+          locale: getLocaleForString(
+            ref.watch(appSettingProvider.select((state) => state.locale)),
+          ),
           localizationsDelegates: const [
             appLocalizationsDelegate,
             AppUiLocalizations.delegate,
