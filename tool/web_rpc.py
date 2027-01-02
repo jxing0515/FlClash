@@ -29,12 +29,17 @@ def allowed(method, params):
         return params.keys() == {"credit"} and type(params["credit"]) is int and 0 <= params["credit"] <= 4
     if method in {"modules.list", "probe.watch"}:
         return not params
-    if method == "run.start":
+    if method in {"run.start", "run.restart"}:
         return not params
     if method == "settings.edit":
         changes = params.get("set")
         return (params.keys() == {"set"} and isinstance(changes, dict) and bool(changes) and all(
-            key in {"/currentProfileId", "/patchClashConfig/mode", "/appSettingProps/sidebarExpanded"}
+            key in {
+                "/currentProfileId", "/patchClashConfig/mode", "/appSettingProps/sidebarExpanded",
+                "/appSettingProps/dashboardWidgets", "/appSettingProps/dashboardSlots",
+                "/appSettingProps/dashboardSwitches", "/appSettingProps/statusCardStyle",
+                "/appSettingProps/statusCardExitAddress", "/appSettingProps/memoryTrend",
+            }
             or key.startswith(("/themeProps/", "/proxiesStyleProps/")) for key in changes
         ))
     if method == "profiles.update":

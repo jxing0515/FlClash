@@ -1,3 +1,4 @@
+import errno
 import fcntl
 import hmac
 import http.server
@@ -97,6 +98,38 @@ def cli(*args):
     return json.loads(subprocess.check_output(["./bin/flc", *args, "--json"], timeout=15))
 
 
+def avoid_port_conflict():
+    with socket.socket() as probe:
+        try:
+            probe.bind(("127.0.0.1", 7890))
+            return
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+        try:
+            probe.bind(("127.0.0.1", 17890))
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+            return
+    with socket.socket(socket.AF_UNIX) as sock:
+        web_rpc.connect(sock, STATE)
+        calls = [
+            ("host.hello", {"protocol": {"min": 1, "max": 1}, "client": {"name": "flc", "version": ""}}),
+            ("settings.edit", {"set": {"/patchClashConfig/mixed-port": 17890}}),
+            ("settings.flush", {}),
+        ]
+        for i, (method, params) in enumerate(calls, 1):
+            body = json.dumps(dict(jsonrpc="2.0", id=i, method=method, params=params))
+            web_rpc.send(sock, body.encode())
+            while True:
+                reply = json.loads(web_rpc.receive(sock))
+                if reply.get("id") == i:
+                    if "result" not in reply:
+                        raise RuntimeError(f"Port change failed: {method}")
+                    break
+
+
 def serve():
     if os.getuid() == 0:
         raise SystemExit("Requires package user")
@@ -117,11 +150,13 @@ def serve():
 
     signal.signal(signal.SIGTERM, stop)
     prefs = STATE / "FlClash/shared_preferences.json"
+    port = 7890
     if prefs.exists():
         config = json.loads(prefs.read_bytes())["flutter.config"]
         if isinstance(config, str):
             config = json.loads(config)
         patch = config["patchClashConfig"]
+        port = patch["mixed-port"]
         if (config["networkProps"]["systemProxy"] is not False or patch["allow-lan"] is not False
                 or patch["tun"]["enable"] is not False):
             raise RuntimeError("Only loopback configurations are supported")
@@ -149,6 +184,8 @@ def serve():
                 raise RuntimeError("Host startup timed out")
             cli("system-proxy", "off")
             cli("tun", "off")
+            if port == 7890:
+                avoid_port_conflict()
             if not cli("profile")["profiles"]:
                 cli("profile", "add", "--file", str(ROOT / "local.yaml"), "--name", "Local")
             status = cli("status")

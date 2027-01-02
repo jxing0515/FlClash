@@ -1,3 +1,4 @@
+import errno
 import http.client
 import json
 import os
@@ -5,6 +6,7 @@ from pathlib import Path
 import socket
 import subprocess
 import tempfile
+import time
 
 
 root = Path.cwd()
@@ -31,7 +33,13 @@ def control(action, code=0):
 
 
 control("status", 3)
-for _ in range(2):
+busy = socket.socket()
+try:
+    busy.bind(("127.0.0.1", 7890))
+except OSError as error:
+    if error.errno != errno.EADDRINUSE:
+        raise
+for cycle in range(2):
     control("start")
     try:
         control("status")
@@ -75,6 +83,25 @@ for _ in range(2):
             assert status["networkProps"]["systemProxy"] is False
             assert status["patchClashConfig"]["allow-lan"] is False
             assert status["patchClashConfig"]["tun"]["enable"] is False
+            assert status["patchClashConfig"]["mixed-port"] == 17890
+            if cycle == 0:
+                rpc(3, "settings.edit", {"set": {"/appSettingProps/statusCardStyle": "classic"}})
+                rpc(4, "settings.flush", {})
+            else:
+                assert status["appSettingProps"]["statusCardStyle"] == "classic"
+            rpc(5, "run.restart", {})
+            rpc(6, "run.start", {})
+            for attempt in range(60):
+                try:
+                    with socket.create_connection(("127.0.0.1", 17890), timeout=1) as proxy:
+                        proxy.sendall(b"\x05\x01\x00")
+                        assert proxy.recv(2, socket.MSG_WAITALL) == b"\x05\x00"
+                    break
+                except ConnectionRefusedError:
+                    time.sleep(0.1)
+            else:
+                raise AssertionError("Loopback proxy did not start")
+            rpc(7, "run.stop", {})
             assert request("rpc/send", h, b'{"jsonrpc":"2.0","method":"host.quit"}').status == 403
             other = {**challenge, "X-Trim-Userid": "1001"}
             other_token = request("rpc/token", other).read().decode()
@@ -84,4 +111,5 @@ for _ in range(2):
         control("stop")
     control("status", 3)
     assert not (data / "state/FlClash/host.json").exists()
-print("lifecycle, persisted profile, admin checks and host RPC passed")
+busy.close()
+print("lifecycle, authorization, settings, core restart and SOCKS handshake passed")
