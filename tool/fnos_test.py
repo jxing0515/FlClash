@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -21,7 +22,11 @@ def request(path, auth, body=None):
     conn.sock = socket.socket(socket.AF_UNIX)
     conn.sock.settimeout(8)
     conn.sock.connect(str(root / "app/app.sock"))
-    conn.request("GET" if body is None else "POST", "/app/flclash/" + path, body, auth)
+    try:
+        conn.request("GET" if body is None else "POST", "/app/flclash/" + path, body, auth)
+    except BrokenPipeError:
+        # A rejected session can receive its HTTP error before sending the body.
+        pass
     return conn.getresponse()
 
 
@@ -44,7 +49,8 @@ with socket.create_server(("127.0.0.1", 17890)) as previous:
         connection, _ = previous.accept()
         connection.close()
         assert client.recv(1) == b""
-for cycle in range(2):
+lan = sys.argv[1:] == ["--isolated-lan"]
+for cycle in range(3 if lan else 2):
     control("start")
     try:
         control("status")
@@ -84,11 +90,40 @@ for cycle in range(2):
                             return response["result"]
             rpc(1, "host.hello", {"protocol":{"min":1,"max":1},"client":{"name":"flc","version":""}})
             status = rpc(2, "state.watch", {"credit": 1})["snapshot"]["topics"]
-            assert status["currentProfileId"] and len(status["profiles"]) == cycle + 1
+            assert status["currentProfileId"] and len(status["profiles"]) == (1 if cycle == 0 else 2)
             assert status["networkProps"]["systemProxy"] is False
-            assert status["patchClashConfig"]["allow-lan"] is False
+            assert status["patchClashConfig"]["allow-lan"] is (cycle == 2)
             assert status["patchClashConfig"]["tun"]["enable"] is False
-            assert status["patchClashConfig"]["mixed-port"] == 17890
+            assert status["patchClashConfig"]["mixed-port"] == (27890 if cycle == 2 else 17890)
+            if cycle == 2:
+                auth = status["networkProps"]["authentication"]
+                assert auth["enable"] and auth["username"] and len(auth["password"]) >= 12
+                rpc(5, "run.restart", {})
+                rpc(6, "run.start", {})
+                address = ("10.77.0.1", 27890)
+                for attempt in range(80):
+                    try:
+                        proxy = socket.create_connection(address, timeout=3)
+                        break
+                    except ConnectionRefusedError:
+                        time.sleep(0.1)
+                else:
+                    raise AssertionError("LAN listener did not start")
+                with proxy, socket.create_server(("127.0.0.1", 0)) as target:
+                    target.settimeout(3)
+                    proxy.sendall(b"\x05\x02\x00\x02")
+                    assert proxy.recv(2, socket.MSG_WAITALL) == b"\x05\x02"
+                    user, password = auth["username"].encode(), auth["password"].encode()
+                    proxy.sendall(bytes([1, len(user)]) + user + bytes([len(password)]) + password)
+                    assert proxy.recv(2, socket.MSG_WAITALL) == b"\x01\x00"
+                    proxy.sendall(b"\x05\x01\x00\x01\x7f\x00\x00\x01" + target.getsockname()[1].to_bytes(2, "big"))
+                    proxy.sendall(b"fnOS")
+                    with target.accept()[0] as peer:
+                        peer.settimeout(3)
+                        assert peer.recv(4, socket.MSG_WAITALL) == b"fnOS"
+                rpc(7, "run.stop", {})
+                print("authenticated LAN forwarding passed in private network namespace")
+                continue
             if cycle == 0:
                 row = {
                     "id": 123456789, "type": "custom", "label": "Draft", "url": "",
@@ -111,13 +146,23 @@ for cycle in range(2):
                 assert request("rpc/send", h, create(name)).status == 403
                 rpc(9, "resources.make_config", {"file": name, "key": ""})
                 rpc(10, "profiles.create", {"row": row, "file": name})
-                rpc(3, "settings.edit", {"set": {"/appSettingProps/statusCardStyle": "classic"}})
+                rpc(3, "settings.edit", {"set": {"/appSettingProps/statusCardStyle": "classic",
+                                                 "/appSettingProps/autoRun": True}})
                 rpc(4, "settings.flush", {})
+                rpc(5, "run.restart", {})
+                rpc(6, "run.start", {})
             else:
                 assert any(row["label"] == "Uploaded" for row in status["profiles"])
                 assert status["appSettingProps"]["statusCardStyle"] == "classic"
-            rpc(5, "run.restart", {})
-            rpc(6, "run.start", {})
+                original = request("rpc/profile", h, b"123456790").read()
+                assert b"MATCH,Local" in original
+                updated = original.replace(b"Local", b"SwitchCheck")
+                file = request("rpc/upload", h, updated).read().decode()
+                rpc(13, "resources.make_config", {"file": file, "key": ""})
+                rpc(14, "profiles.update", {"id": 123456790, "file": file,
+                                            "expect": {"url": "", "last_update_date": 1798854602},
+                                            "set": {"last_update_date": 1798854603}})
+                assert b"MATCH,SwitchCheck" in request("rpc/profile", h, b"123456790").read()
             for attempt in range(60):
                 try:
                     with socket.create_connection(("127.0.0.1", 17890), timeout=1) as proxy:
@@ -128,7 +173,25 @@ for cycle in range(2):
                     time.sleep(0.1)
             else:
                 raise AssertionError("Loopback proxy did not start")
+            if cycle == 1:
+                def group_loaded():
+                    env = dict(os.environ, HOME=str(data), XDG_DATA_HOME=str(data / "state"))
+                    groups = subprocess.check_output(["app/bin/flc", "proxy", "--json"], env=env, timeout=5)
+                    return b"SwitchCheck" in groups
+                assert not group_loaded()
+                rpc(23, "settings.edit", {"set": {"/currentProfileId": 123456790}})
+                for _ in range(50):
+                    if group_loaded():
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise AssertionError("Core still uses the previous profile")
+                print("live profile switched")
             rpc(7, "run.stop", {})
+            if lan and cycle == 1:
+                rpc(15, "settings.edit", {"set": {"/patchClashConfig/mixed-port": 27890,
+                                                   "/patchClashConfig/allow-lan": True}})
+                rpc(16, "settings.flush", {})
             assert request("rpc/send", h, b'{"jsonrpc":"2.0","method":"host.quit"}').status == 403
             other = {**challenge, "X-Trim-Userid": "1001"}
             other_token = request("rpc/token", other).read().decode()

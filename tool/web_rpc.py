@@ -2,6 +2,7 @@
 import hmac
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -55,13 +56,16 @@ def new_profile(row, kind):
         return False
     if kind != "url":
         return row["url"] == "" and type(row["last_update_date"]) is int
-    url = row["url"]
+    return row["last_update_date"] is None and subscription_url(row["url"])
+
+
+def subscription_url(url):
     if not isinstance(url, str) or len(url) > 8192 or re.search(r"[\s\x00-\x1f\\]", url):
         return False
     try:
         target = urlsplit(url)
         if (target.scheme != "https" or not target.hostname or target.username is not None
-                or target.port not in (None, 443) or target.fragment or row["last_update_date"] is not None):
+                or target.port not in (None, 443) or target.fragment):
             return False
         addresses = socket.getaddrinfo(target.hostname, 443, type=socket.SOCK_STREAM)
         return bool(addresses) and all(ipaddress.ip_address(info[4][0]).is_global for info in addresses)
@@ -69,7 +73,81 @@ def new_profile(row, kind):
         return False
 
 
-def allowed(method, params):
+def profile_changes(changes):
+    if not isinstance(changes, dict):
+        return False
+    for key, value in changes.items():
+        if key in {"current_group_name", "unfold_set", "label", "last_update_date"}:
+            continue
+        if key == "url" and subscription_url(value):
+            continue
+        if key == "auto_update" and type(value) is bool:
+            continue
+        if key == "auto_update_duration_millis" and type(value) is int and value >= 60000:
+            continue
+        return False
+    return True
+
+
+def network_setting(key, value):
+    if key == "/appSettingProps/autoRun":
+        return type(value) is bool
+    if key == "/patchClashConfig/dns":
+        return isinstance(value, dict) and value.get("listen", "") == ""
+    if key == "/networkProps/authentication":
+        return (isinstance(value, dict) and value.keys() == {"enable", "username", "password"}
+                and type(value["enable"]) is bool and isinstance(value["username"], str)
+                and isinstance(value["password"], str) and ":" not in value["username"]
+                and len(value["username"].encode()) <= 255 and len(value["password"].encode()) <= 255)
+    if key in {"/patchClashConfig/mixed-port", "/patchClashConfig/port", "/patchClashConfig/socks-port"}:
+        return type(value) is int and (1024 <= value <= 49151 or (value == 0 and not key.endswith("mixed-port")))
+    if key == "/patchClashConfig/allow-lan":
+        return type(value) is bool
+    return key in {
+        "/networkProps/appendSystemDns", "/patchClashConfig/hosts", "/patchClashConfig/ipv6",
+        "/patchClashConfig/dns-override-keys", "/patchClashConfig/general-override-keys",
+        "/patchClashConfig/tcp-concurrent", "/patchClashConfig/unified-delay", "/patchClashConfig/log-level",
+        "/patchClashConfig/keep-alive-idle", "/patchClashConfig/keep-alive-interval",
+        "/patchClashConfig/disable-keep-alive", "/patchClashConfig/find-process-mode",
+        "/appSettingProps/delayTestTimeout", "/appSettingProps/closeConnections", "/appSettingProps/openLogs",
+    }
+
+
+def allowed(method, params, *, fnos=False):
+    if fnos and method in {"groups.update", "rules.update"}:
+        return (params.keys() <= {"id", "set", "unset"} and type(params.get("id")) is int
+                and isinstance(params.get("set", {}), dict) and isinstance(params.get("unset", []), list)
+                and bool(params.get("set") or params.get("unset")))
+    if fnos and method in {"groups.move", "rules.move"}:
+        return (params.keys() <= {"id", "after"} and type(params.get("id")) is int
+                and ("after" not in params or type(params["after"]) is int))
+    if fnos and method in {"groups.delete", "rules.delete"}:
+        keys = {"ids", "profile"} if method == "groups.delete" else {"ids"}
+        return (params.keys() == keys and type(params.get("profile", 0)) is int
+                and isinstance(params["ids"], list) and all(type(i) is int for i in params["ids"]))
+    if fnos and method == "rules.disable":
+        return (params.keys() == {"profile", "rule", "disabled"} and type(params["profile"]) is int
+                and type(params["rule"]) is int and type(params["disabled"]) is bool)
+    if method == "groups.users":
+        return params.keys() == {"name"} and isinstance(params["name"], str)
+    if method == "profiles.reorder":
+        ids = params.get("ids")
+        return (params.keys() == {"ids"} and isinstance(ids, list) and all(type(i) is int for i in ids)
+                and len(ids) == len(set(ids)))
+    if method == "delays.test":
+        batches = params.get("batches")
+        if (params.keys() != {"batches", "queued"} or type(params["queued"]) is not bool
+                or not isinstance(batches, list) or not 1 <= len(batches) <= 128):
+            return False
+        count = 0
+        for batch in batches:
+            if (not isinstance(batch, dict) or batch.keys() != {"url", "proxies"}
+                    or batch["url"] != "https://www.gstatic.com/generate_204"
+                    or not isinstance(batch["proxies"], list) or not batch["proxies"]
+                    or not all(isinstance(name, str) and name for name in batch["proxies"])):
+                return False
+            count += len(batch["proxies"])
+        return count <= (4096 if params["queued"] else 1)
     if method in {"trust.check", "run.apply_own"}:
         return not params
     if method in {"groups.insert", "rules.insert"}:
@@ -113,11 +191,11 @@ def allowed(method, params):
                 "/appSettingProps/usagePeriod", "/appSettingProps/requestsView",
                 "/appSettingProps/tableColumnWidths", "/appSettingProps/onlyStatisticsProxy",
             }
-            or key.startswith(("/themeProps/", "/proxiesStyleProps/")) for key in changes
+            or key.startswith(("/themeProps/", "/proxiesStyleProps/"))
+            or (fnos and network_setting(key, changes[key])) for key in changes
         ))
     if method == "profiles.update":
-        return (params.keys() == {"id", "set"} and isinstance(params["set"], dict)
-                and params["set"].keys() <= {"current_group_name", "unfold_set", "label", "last_update_date"})
+        return params.keys() == {"id", "set"} and type(params["id"]) is int and profile_changes(params["set"])
     return method in METHODS
 
 
@@ -157,7 +235,7 @@ def connect(sock, state=ROOT / "state"):
     send(sock, proof(1))
 
 
-def redact(message):
+def redact(message, session):
     result = message.get("result")
     if isinstance(result, dict) and isinstance(result.get("certificate"), dict):
         cert = result["certificate"]
@@ -189,12 +267,15 @@ def redact(message):
         for key in ("mcp", "tailscale"):
             if key in topics:
                 topics[key] = {}
+        if "profiles" in topics:
+            session.profiles = {session.original.get(row["id"], row["id"]): row["type"] for row in topics["profiles"]}
         for row in topics.get("profiles", []):
             row.update(url="", age_secret_key="")
 
 
 class Session:
-    def __init__(self, sock):
+    def __init__(self, sock, *, fnos=False):
+        self.fnos = fnos
         self.sock = sock
         self.lock = threading.Lock()
         self.ids = {}
@@ -205,7 +286,23 @@ class Session:
         self.creating = {}
         self.pending = set()
         self.drafts = set()
+        self.profiles = {}
         self.closed = False
+
+    def local_profile(self, state, body):
+        alias = json.loads(body)
+        if type(alias) is not int:
+            raise ValueError
+        profile = self.original.get(alias, alias)
+        if self.profiles.get(profile) != "file":
+            raise ValueError
+        path = state / "FlClash/profiles" / f"{profile}.yaml"
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as source:
+            content = source.read(8 * 1024 * 1024 + 1)
+        if len(content) > 8 * 1024 * 1024:
+            raise ValueError
+        return content
+
 
     def upload(self, state, body):
         temp = state / "FlClash/temp"
@@ -231,6 +328,11 @@ class Session:
             return False
         if method == "resources.make_config":
             return params.keys() == {"file", "key"} and isinstance(params["key"], str)
+        if method == "profiles.update" and name in self.checked:
+            return (params.keys() <= {"id", "set", "file", "expect"} and type(params.get("id")) is int
+                    and self.profiles.get(params["id"]) == "file" and isinstance(params.get("expect"), dict)
+                    and params["expect"].keys() == {"url", "last_update_date"} and params["expect"]["url"] == ""
+                    and profile_changes(params.get("set", {})) and "url" not in params.get("set", {}))
         return (method == "profiles.create" and params.keys() == {"row", "file"}
                 and name in self.checked and new_profile(params["row"], "file"))
 
@@ -255,7 +357,7 @@ class Session:
             draft = self.creating.pop(message.get("id"), None)
             if draft and "result" in message:
                 self.drafts.add(draft)
-        redact(message)
+            redact(message, self)
         return json.dumps(message, separators=(",", ":")).encode() + b"\n"
 
     def write(self, body):
@@ -276,9 +378,10 @@ class Session:
             request_id = message.get("id")
             if request_id is not None and (type(request_id) is not int or request_id in self.pending):
                 return False
-            discard = (method == "profiles.delete" and params.keys() == {"id"}
-                       and type(params["id"]) is int and params["id"] in self.drafts)
-            if not (manual or discard or allowed(method, params) or self.staged(method, params)):
+            discard = (method == "profiles.delete" and params.keys() == {"id"} and type(params["id"]) is int
+                       and (params["id"] in self.drafts or
+                            (self.fnos and len(self.profiles) > 1 and params["id"] in self.profiles)))
+            if not (manual or discard or allowed(method, params, fnos=self.fnos) or self.staged(method, params)):
                 return False
             if method == "profiles.create" and "file" not in params:
                 if type(message.get("id")) is not int:
@@ -292,7 +395,7 @@ class Session:
                 if type(message.get("id")) is not int:
                     return False
                 self.checking[message["id"]] = params["file"]
-            if method == "profiles.create" and "file" in params:
+            if method in {"profiles.create", "profiles.update"} and "file" in params:
                 self.checked.remove(params["file"])
             if request_id is not None:
                 self.pending.add(request_id)
@@ -303,26 +406,29 @@ class Session:
 def post(handler):
     if handler.path == "/rpc/open" and handler.headers.get_all("Content-Length", ["0"]) == ["0"]:
         return stream(handler)
-    upload = handler.path == "/rpc/upload" and hasattr(handler.server, "state")
-    if handler.path != "/rpc/send" and not upload:
+    file_call = handler.path in ("/rpc/upload", "/rpc/profile") and hasattr(handler.server, "state")
+    if handler.path != "/rpc/send" and not file_call:
         return handler.send_error(404)
     session = handler.server.sessions.get((getattr(handler, "user", None), handler.headers.get("X-Session")))
     if session is None:
         return handler.send_error(410)
     try:
         size = int(handler.headers.get("Content-Length", "0"))
-        if not 0 < size <= (8 if upload else 1) * 1024 * 1024:
+        if not 0 < size <= (8 if handler.path == "/rpc/upload" else 1) * 1024 * 1024:
             return handler.send_error(413)
         body = handler.rfile.read(size)
         if len(body) != size:
             return handler.send_error(400)
-        if upload:
-            name = session.upload(handler.server.state, body)
+        if file_call:
+            action = session.upload if handler.path == "/rpc/upload" else session.local_profile
+            content = action(handler.server.state, body)
             handler.send_response(200)
-            handler.send_header("Content-Length", str(len(name)))
+            handler.send_header("Content-Type", "application/octet-stream")
+            handler.send_header("X-Content-Type-Options", "nosniff")
+            handler.send_header("Content-Length", str(len(content)))
             handler.send_header("Cache-Control", "no-store")
             handler.end_headers()
-            return handler.wfile.write(name)
+            return handler.wfile.write(content)
         if not session.write(body):
             return handler.send_error(403)
     except (ValueError, RecursionError):
@@ -340,7 +446,7 @@ def stream(handler):
         except (OSError, ValueError, EOFError, KeyError):
             return handler.send_error(503)
         key = secrets.token_urlsafe(32)
-        session = Session(sock)
+        session = Session(sock, fnos=hasattr(handler.server, "state"))
         owner = (getattr(handler, "user", None), key)
         handler.server.sessions[owner] = session
         try:

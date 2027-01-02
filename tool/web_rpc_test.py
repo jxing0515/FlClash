@@ -6,6 +6,16 @@ from web_rpc import Session, allowed, send, receive
 
 assert not allowed("state.erase", {})
 assert not allowed("settings.edit", {"set": {"/networkProps/systemProxy": True}})
+assert allowed("settings.edit", {"set": {"/patchClashConfig/allow-lan": True}}, fnos=True)
+assert not allowed("settings.edit", {"set": {"/patchClashConfig/allow-lan": True}})
+assert not allowed("settings.edit", {"set": {"/patchClashConfig/tun/enable": True}}, fnos=True)
+assert not allowed("settings.edit", {"set": {"/networkProps/systemProxy": True}}, fnos=True)
+assert not allowed("settings.edit", {"set": {"/patchClashConfig/mixed-port": 80}}, fnos=True)
+assert not allowed("settings.edit", {"set": {"/patchClashConfig/port": True}}, fnos=True)
+assert allowed("settings.edit", {"set": {"/patchClashConfig/mixed-port": 27890}}, fnos=True)
+batch = {"url": "https://www.gstatic.com/generate_204", "proxies": ["DIRECT"]}
+assert allowed("delays.test", {"queued": False, "batches": [batch]})
+assert not allowed("delays.test", {"queued": True, "batches": [dict(batch, url="http://localhost")]})
 assert not allowed("run.start", {"legacy": {}})
 assert allowed("run.start", {})
 assert allowed("run.restart", {})

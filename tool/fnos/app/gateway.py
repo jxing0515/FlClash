@@ -98,28 +98,34 @@ def cli(*args):
     return json.loads(subprocess.check_output(["./bin/flc", *args, "--json"], timeout=15))
 
 
-def avoid_port_conflict():
+def needs_fallback():
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind(("127.0.0.1", 7890))
-            return
+            return False
         except OSError as error:
             if error.errno != errno.EADDRINUSE:
                 raise
         try:
             probe.bind(("127.0.0.1", 17890))
+            return True
         except OSError as error:
             if error.errno != errno.EADDRINUSE:
                 raise
-            return
+            return False
+
+
+def begin(port):
     with socket.socket(socket.AF_UNIX) as sock:
         web_rpc.connect(sock, STATE)
         calls = [
             ("host.hello", {"protocol": {"min": 1, "max": 1}, "client": {"name": "flc", "version": ""}}),
-            ("settings.edit", {"set": {"/patchClashConfig/mixed-port": 17890}}),
-            ("settings.flush", {}),
         ]
+        if port == 7890 and needs_fallback():
+            calls.append(("settings.edit", {"set": {"/patchClashConfig/mixed-port": 17890}}))
+            calls.append(("settings.flush", {}))
+        calls.append(("run.begin", {"after_crash": False}))
         for i, (method, params) in enumerate(calls, 1):
             body = json.dumps(dict(jsonrpc="2.0", id=i, method=method, params=params))
             web_rpc.send(sock, body.encode())
@@ -127,7 +133,7 @@ def avoid_port_conflict():
                 reply = json.loads(web_rpc.receive(sock))
                 if reply.get("id") == i:
                     if "result" not in reply:
-                        raise RuntimeError(f"Port change failed: {method}")
+                        raise RuntimeError(f"Host startup failed: {method}")
                     break
 
 
@@ -158,9 +164,8 @@ def serve():
             config = json.loads(config)
         patch = config["patchClashConfig"]
         port = patch["mixed-port"]
-        if (config["networkProps"]["systemProxy"] is not False or patch["allow-lan"] is not False
-                or patch["tun"]["enable"] is not False):
-            raise RuntimeError("Only loopback configurations are supported")
+        if config["networkProps"]["systemProxy"] is not False or patch["tun"]["enable"] is not False:
+            raise RuntimeError("System proxy and TUN require a supported system service")
     endpoint = ROOT / "app.sock"
     if endpoint.is_socket():
         endpoint.unlink()
@@ -185,13 +190,12 @@ def serve():
                 raise RuntimeError("Host startup timed out")
             cli("system-proxy", "off")
             cli("tun", "off")
-            if port == 7890:
-                avoid_port_conflict()
             if not cli("profile")["profiles"]:
                 cli("profile", "add", "--file", str(ROOT / "local.yaml"), "--name", "Local")
             status = cli("status")
             if status["system_proxy"] != "off" or status["tun"] != "off":
                 raise RuntimeError("Unsafe network settings")
+            begin(port)
             endpoint.chmod(0o666)
             while not stopping and host.poll() is None:
                 server.handle_request()

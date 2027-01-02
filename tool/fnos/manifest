@@ -1,7 +1,7 @@
 appname=flclash
-version=0.9.7-6
+version=0.9.7-7
 display_name=FlClash
-desc=原生 FlClash 测试版，仅管理员访问，代理仅监听本机。
+desc=原生 FlClash 测试版，管理员管理，支持带认证的局域网代理。
 platform=x86
 source=thirdparty
 maintainer=FlClash fnOS

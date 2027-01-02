@@ -119,6 +119,8 @@ impl Opened {
             upgrades::run(&mut settings, self.upgrade);
         }
         let unguarded = guard_controller(&mut settings) | guard_mcp(&mut settings);
+        #[cfg(feature = "fnos")]
+        let unguarded = unguarded | guard_lan(&mut settings);
         let port_reset = unusable_port(&config);
         let password = |settings: &Json| settings["davProps"]["password"].clone();
         let shows = password(&settings) != password(&json!(config));
@@ -161,6 +163,8 @@ impl Held {
         let mut edited = edits.apply(self.settings.json())?;
         guard_controller(&mut edited);
         guard_mcp(&mut edited);
+        #[cfg(feature = "fnos")]
+        guard_lan(&mut edited);
         let effects = Effects::between(self.settings.json(), &edited);
         Ok((Settings::new(edited), effects))
     }
@@ -203,6 +207,8 @@ impl Held {
         }
         settings["mcp"] = own["mcp"].clone();
         guard_controller(&mut settings);
+        #[cfg(feature = "fnos")]
+        guard_lan(&mut settings);
         (Settings::new(settings), port_reset)
     }
 
@@ -253,6 +259,26 @@ fn guard_controller(settings: &mut Json) -> bool {
     }
     patch["secret"] = if closed { String::new() } else { secret(32) }.into();
     true
+}
+
+#[cfg(feature = "fnos")]
+fn guard_lan(settings: &mut Json) -> bool {
+    if settings["patchClashConfig"]["allow-lan"] != true {
+        return false;
+    }
+    let auth = &mut settings["networkProps"]["authentication"];
+    let mut changed = auth["enable"] != true;
+    auth["enable"] = true.into();
+    let name = auth["username"].as_str().unwrap_or_default();
+    if name.trim().is_empty() || name.contains(':') {
+        auth["username"] = secret(12).into();
+        changed = true;
+    }
+    if auth["password"].as_str().unwrap_or_default().len() < 12 {
+        auth["password"] = secret(24).into();
+        changed = true;
+    }
+    changed
 }
 
 fn guard_mcp(settings: &mut Json) -> bool {

@@ -72,12 +72,16 @@ jobs:
         run: |
           python3 -B tool/web_rpc_test.py
           cd package
-          python3 -B ../tool/fnos_test.py
+          sudo unshare --net bash -ec '
+            ip link set lo up
+            ip address add 10.77.0.1/32 dev lo
+            exec runuser -u "$SUDO_USER" -- python3 -B ../tool/fnos_test.py --isolated-lan
+          '
       - name: Build unsigned development package
         run: |
           cd package
           ../fnpack build --nosign
-          mv ./*.fpk ../FlClash-0.9.7-6-x64.fpk
+          mv ./*.fpk ../FlClash-0.9.7-7-x64.fpk
           cd ..
           sha256sum FlClash-*.fpk > SHA256SUMS
       - uses: actions/upload-artifact@v4

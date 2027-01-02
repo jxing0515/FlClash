@@ -13,6 +13,21 @@ function request(path, body) {
   if (session) headers["X-Session"] = session;
   return fetch("/rpc/" + path, {method: "POST", headers, body, signal: stop.signal, redirect: "error"});
 }
+async function readLocalProfile(id) {
+  const response = await request("profile", JSON.stringify(id));
+  if (!response.ok) throw new Error("Cannot read local profile: " + response.status);
+  return new TextDecoder("utf-8", {fatal: true}).decode(await response.arrayBuffer());
+}
+async function exportLocalProfile(id, name) {
+  const response = await request("profile", JSON.stringify(id));
+  if (!response.ok) throw new Error("Cannot export local profile: " + response.status);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await response.blob());
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  return true;
+}
 async function stageProfile(bytes) {
   const response = await request("upload", bytes);
   if (!response.ok) throw new Error("Profile upload failed: " + response.status);

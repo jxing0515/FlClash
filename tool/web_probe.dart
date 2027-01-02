@@ -68,6 +68,10 @@ Future<void> main() async {
   }
   final container = ProviderContainer();
   globalState.container = container;
+  final address = Uri.base.host;
+  container.read(localIpProvider.notifier).value = isLocalNetworkHost(address)
+      ? (address.contains(':') ? '[$address]' : address)
+      : '';
   container.read(runClockProvider.notifier).follow();
   container.read(initProvider.notifier).value = true;
   container.listen(needUpdateGroupsProvider, (before, after) {
