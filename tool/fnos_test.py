@@ -39,6 +39,11 @@ try:
 except OSError as error:
     if error.errno != errno.EADDRINUSE:
         raise
+with socket.create_server(("127.0.0.1", 17890)) as previous:
+    with socket.create_connection(previous.getsockname(), timeout=2) as client:
+        connection, _ = previous.accept()
+        connection.close()
+        assert client.recv(1) == b""
 for cycle in range(2):
     control("start")
     try:

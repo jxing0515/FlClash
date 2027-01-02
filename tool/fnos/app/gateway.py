@@ -100,6 +100,7 @@ def cli(*args):
 
 def avoid_port_conflict():
     with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind(("127.0.0.1", 7890))
             return
